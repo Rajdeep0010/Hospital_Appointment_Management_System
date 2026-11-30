@@ -1,138 +1,163 @@
-﻿# Hospital Appointment Management System
+# Hospital Appointment Management System
 
-A MySQL database for a small clinic that protects itself. Instead of trusting
-the booking screen, the rules live inside the database as triggers, so every
-way of entering data (a form, a CSV import, or someone typing SQL) must pass
-the same checks.
+## Project Description
 
-Capstone project for Sayan Sir's Tutorials (CoE Kolkata), MySQL Capstone
-Project Handbook, topic 11: Hospital Appointment Management.
+The **Hospital Appointment Management System** is a MySQL database project for managing hospital departments, doctors, patients, appointments, and bills.
 
-## The problem
+It uses relational tables, primary and foreign keys, indexes, triggers, stored procedures, and views to support the appointment workflow. Stored procedures handle booking, confirmation, cancellation, and payment recording. Triggers enforce appointment rules, calculate bills, create bills after confirmation, and apply the configured cancellation refund logic.
 
-In a simple clinic system, receptionists make typing mistakes and several
-people use the system at once. That causes:
+## Features
 
-- double bookings, including partial time overlaps (10:00-10:15 vs 10:10)
-- wrong bill amounts typed by hand
-- illegal status changes (a COMPLETED visit going back to BOOKED)
-- unfair refunds
-- messy data (phone numbers in different formats, empty names, bad emails)
+- Manage departments and doctor information.
+- Store patient identity and contact details.
+- Book appointments through a stored procedure.
+- Validate doctor availability, working hours, weekly off, appointment slots, overlapping appointments, and daily limits.
+- Confirm and cancel appointments.
+- Automatically create bills when appointments are confirmed.
+- Apply appointment-type pricing:
+  - `REGULAR`: standard consultation fee.
+  - `FOLLOW_UP`: 50% discount.
+  - `EMERGENCY`: 25% additional charge.
+- Record payment mode and payment status.
+- Apply cancellation refund/void logic.
+- View today's appointment schedule and doctor workload.
 
-## What the database does
+## Technology
 
-- **Cleans data at the door.** Spaces, `+91` prefixes and letter case are fixed
-  silently. Anything that would need a guess (a 7-digit phone, a future date of
-  birth, a bad email) is rejected with a clear message.
-- **Accepts only valid bookings.** Doctor active, not on the weekly off day,
-  inside shift, on the slot grid, not in the past, no overlap with the doctor's
-  or the patient's other visits, daily limit respected. Emergencies skip the
-  slot grid and the daily limit.
-- **Calculates bills itself.** Follow-up visits get 50% off, emergencies pay
-  25% extra. The amount is stored so old bills keep what was really charged.
-- **Controls the appointment life cycle** with a state machine of legal status
-  moves.
-- **Applies a time-based refund:** 100% at 24 hours or more before the visit,
-  50% at 2 to 24 hours, 0% under 2 hours. A no-show or an unpaid bill is voided.
-- TODO: describe the waiting list, if it is in `project.sql`.
+- Database: MySQL
+- Language: SQL
 
-## Database design
+## Database Tables
 
-Five tables, as the handbook requires:
+| Table | Purpose |
+|---|---|
+| `departments` | Department names and floor numbers. |
+| `doctors` | Doctor details, department, consultation fee, shift, slot duration, daily limit, weekly off, and active status. |
+| `patients` | Patient identity and contact information. |
+| `appointments` | Appointment timing, type, status, and cancellation details. |
+| `bills` | Consultation charges, adjustments, payment details, and refunds. |
 
-- `departments`
-- `doctors` (shift, slot length, fee, daily limit, weekly off day)
-- `patients`
-- `appointments`
-- `bills`
+### Relationships
 
-Conventions (see `CONTRACT.md`):
+- One department can have multiple doctors.
+- Each doctor belongs to a department.
+- A patient can have multiple appointments.
+- Each appointment belongs to one patient and one doctor.
+- Each bill belongs to one appointment; `bills.appointment_id` is unique.
 
-- `weekly_off` uses MySQL `WEEKDAY()`: 0 = Monday ... 6 = Sunday, NULL = no off day
-- ENUM values are UPPERCASE
-- `adjustment`: negative = discount, positive = surcharge
-- money is `DECIMAL(10,2)`
-- `appt_end`, `base_fee`, `adjustment` and `net_ammount` are filled by triggers
-- the primary key of `appointments` is `appoinment_id` and the foreign key in
-  `bills` is `appointment_id` (the spelling is kept on purpose)
+## Database Objects
 
-TODO: add the ER diagram image, for example `docs/er_diagram.png`.
+### Indexes
 
-## Triggers
+- `idx_appt_doctor_status_start`
+- `idx_appt_patient_status_start`
+- `idx_bills_payment_status`
 
-Cleaning triggers (patients and doctors, BEFORE INSERT and BEFORE UPDATE):
+### Triggers
 
-- `trg_patient_clean_insert`, `trg_patient_clean_update`
-- `trg_doctor_clean_insert`, `trg_doctor_clean_update`
+| Trigger | Purpose |
+|---|---|
+| `check_appointment` | Validates doctor existence and active status, past dates, weekly off, working hours, slot boundaries, overlapping appointments, and daily appointment limits. It calculates the appointment end time. |
+| `trg_appt_before_update` | Prevents changing the patient, doctor, or appointment time and restricts status transitions. |
+| `calculate_bill` | Calculates the bill amount and requires the appointment to be confirmed. |
+| `trg_appt_after_update` | Creates a bill on confirmation and applies refund/void logic on cancellation. |
 
-Rule triggers:
+### Stored Procedures
 
-- `trg_appt_before_insert`: booking rules
-- `trg_appt_before_update`: legal status moves, cancelled time stamp
-- `trg_appt_after_update`: refund policy on the bill
-- `trg_bill_before_insert`: bill must come from a CONFIRMED appointment,
-  amount is calculated
+| Procedure | Purpose |
+|---|---|
+| `book_appointment` | Finds an active doctor using department and doctor email, finds or registers the patient using government ID details, and books the appointment. |
+| `confirm_appointment` | Confirms a booked appointment. The trigger creates its bill. |
+| `cancel_appointment` | Cancels a booked or confirmed appointment and records the reason and cancellation time. |
+| `record_payment` | Marks an unpaid bill as paid and records the payment mode. |
 
-## Views
+### Views
 
-- `v_today_schedule`: today's appointments for each doctor
-- `v_doctor_workload`: appointments, completed, cancelled and no-shows per doctor
-- `v_monthly_revenue`: money billed minus refunds, per month
-- TODO: list any waiting-list views that exist in `project.sql`
+| View | Purpose |
+|---|---|
+| `v_today_schedule` | Displays appointments scheduled for the current date, including patient, doctor, department, time, and status. |
+| `v_doctor_workload` | Displays the total number of appointments associated with each doctor. |
 
-## Procedures and transactions
+## Setup and Execution
 
- list the procedures and the COMMIT / ROLLBACK / SAVEPOINT demos from
-`project.sql` and `sql/demo.sql`.
+1. Open the SQL script in MySQL Workbench or another MySQL client.
+2. Execute the script from the beginning so the database objects are created in the intended order.
+3. **Important:** The script begins with `DROP DATABASE IF EXISTS hospital_db;`. This deletes an existing database named `hospital_db` and its data. Back up any data you need before running it.
+4. Run the demo statements after the tables, triggers, and procedures have been created.
+5. Run the view queries to inspect the schedule and doctor workload.
+6. Run error-test statements individually to observe the validation messages.
 
-## Repository layout
+## Example Usage
 
-```
-sql/
-  01_schema.sql          tables and indexes
-  02_cleaning.sql        cleaning triggers
-  03_seed_history.sql    past data (5 departments, 8 doctors, 12 patients,
-                         25 appointments, 22 bills)
-  04_triggers.sql        booking, status, refund and bill triggers
-  06_views.sql           reporting views
-  queries.sql            SELECT, UPDATE and DELETE statements
-  transactions.sql       COMMIT and ROLLBACK demos
-  demo.sql               TODO: describe
-  project.sql            everything above joined in the right order
-tests/                   cleaning tests and check queries
-data/                    TODO: import CSV, bad CSV, exported CSV
-CONTRACT.md              agreed column names, messages and policy values
+### Book an appointment
+
+```sql
+CALL book_appointment(
+    'Rohan Das', 'DEMO_ID', 'DEMO1001',
+    '9000000001', 'rohan@example.com',
+    'Cardiology', 'amit@hospital.com',
+    '2026-12-01 10:00:00', 'FOLLOW_UP'
+);
 ```
 
-## How to run
+### Confirm an appointment
 
-1. Install MySQL 8.0 or later (CHECK constraints need 8.0.16+).
-2. Build everything from scratch:
-   ```
-   mysql -u root -p < sql/project.sql
-   ```
-   or, inside the MySQL shell: `source sql/project.sql;`
-3. Run `sql/demo.sql` to see the rules in action. 
+```sql
+CALL confirm_appointment(1);
+```
 
+A bill is automatically created when the appointment changes from `BOOKED` to `CONFIRMED`.
 
-## Policy constants
+### Record payment
 
-- slot length: 15 minutes (per doctor)
-- follow-up window: 14 days, 50% discount
-- emergency surcharge: 25%
-- refund: 100% at 24 h or more, 50% at 2 to 24 h, 0% under 2 h
-- phone: 10 digits, starting with 6 to 9
-- blood group: one of A+, A-, B+, B-, AB+, AB-, O+, O-
+```sql
+CALL record_payment(1, 'UPI');
+```
 
-## Limits
+### Cancel an appointment
 
-A database cannot phone a patient, and it checks that data has the right
-format, not that it is true.
+```sql
+CALL cancel_appointment(1, 'Patient requested cancellation');
+```
 
-## Team
+### Display the views
 
-- Ananya Manna (Person A): schema, cleaning layer, seed data, views, queries
-- Rajdeep (Person B): rule triggers, procedures, transactions.
+```sql
+SELECT * FROM v_today_schedule;
+SELECT * FROM v_doctor_workload;
+```
 
-<img width="1137" height="798" alt="ER Diagram" src="https://github.com/user-attachments/assets/529ce2ea-b5ed-4e80-a996-2227290309ab" />
+The example appointment ID assumes that the corresponding appointment exists.
 
+## Business Rules
+
+- New bookings through the procedure require an active doctor.
+- Appointments cannot be booked in the past.
+- Appointments must fit within the doctor's working hours and configured slot boundaries.
+- A doctor or patient cannot have overlapping `BOOKED` or `CONFIRMED` appointments.
+- The doctor's daily appointment limit and configured weekly off are enforced.
+- Appointment time, doctor, and patient cannot be changed through an appointment update; cancel and rebook instead.
+- Allowed status transitions are `BOOKED` to `CONFIRMED` or `CANCELLED`, and `CONFIRMED` to `COMPLETED` or `CANCELLED`.
+- A bill can be created only for a confirmed appointment.
+- On cancellation, a paid bill is marked `REFUNDED` and 50% of its net amount is recorded as the refund. An unpaid bill is marked `VOID`.
+
+## Notes and Limitations
+
+- The booking procedure identifies the doctor using the department name and doctor email; the email is used to find the unique `doctor_id`.
+- `v_today_schedule` shows only appointments for the current date and may return no rows if none are scheduled.
+- The supplied demo uses fixed sample dates and appointment IDs. These depend on database state and must be adjusted when rerunning the demo.
+- Refund handling updates database records; it does not transfer money or connect to a payment gateway.
+- The original SQL column names are retained, including `consulatation_fee`, `appoinment_id`, `net_ammount`, and `refund_ammount`.
+
+## Possible Future Improvements
+
+- Select doctors by `doctor_id` in the booking workflow instead of requiring an email address.
+- Add appointment search by date, department, doctor, and status.
+- Add stronger validation for patient details and payment modes.
+- Add user accounts and role-based permissions.
+- Build an application interface and integrate a payment gateway.
+- Create automated tests that do not depend on fixed IDs or hard-coded dates.
+
+## Project Summary
+
+This project demonstrates relational database design and MySQL features such as constraints, indexes, triggers, stored procedures, and views in a hospital appointment and billing workflow.
